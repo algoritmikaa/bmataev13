@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-  <title>3D Беглец | Игра на HTML</title>
+  <title>3D Беглец с уровнями и новыми врагами</title>
   <style>
     body {
       margin: 0;
@@ -23,6 +23,26 @@
     }
     #score {
       font-size: 48px;
+    }
+    #levelDisplay {
+      color: #ffcc00;
+      font-size: 28px;
+      margin-left: 15px;
+    }
+    #levelup {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      color: #ffdd00;
+      font-size: 72px;
+      font-weight: bold;
+      text-shadow: 0 0 30px #ffaa00, 0 0 60px #ff8800;
+      pointer-events: none;
+      z-index: 25;
+      opacity: 0;
+      transition: opacity 0.2s;
+      text-align: center;
     }
     #gameover {
       position: absolute;
@@ -76,19 +96,22 @@
 <body>
   <div id="ui">
     🏆 Счёт: <span id="score">0</span>
+    <span id="levelDisplay">🌡️ Уровень 1</span>
   </div>
+  <div id="levelup">▲ УРОВЕНЬ ПОВЫШЕН! ▲</div>
   <div id="gameover">
     💥 Игра окончена
     <br>
     <span id="finalScore">0</span> очков
     <br>
+    <span style="font-size:28px; color:#ffcc00;">(Уровень <span id="finalLevel">1</span>)</span>
+    <br>
     <div id="restart" onclick="restartGame()">🔄 Играть снова</div>
   </div>
   <div class="instruction">
-    ← → или A / D — движение | Уклоняйся от красных, собирай золотые сферы
+    ← → или A / D — движение | Уклоняйся от врагов, собирай золото | Уровни открывают новые типы врагов
   </div>
 
-  <!-- Подключаем Three.js -->
   <script type="importmap">
     {
       "imports": {
@@ -103,33 +126,58 @@
     import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 
     // ---------- НАСТРОЙКИ ----------
-    const LANE_COUNT = 5;            // 5 дорожек
-    const LANE_WIDTH = 2.2;         // расстояние между центрами дорожек
-    const PLAYER_SPEED = 0.25;      // скорость перемещения игрока
-    const WORLD_SPEED = 0.45;       // скорость приближения объектов
-    const SPAWN_RATE = 45;          // кадров между спаунами
-    const OBSTACLE_RATIO = 0.55;    // доля препятствий (остальное — монеты)
+    const LANE_COUNT = 5;
+    const LANE_WIDTH = 2.2;
+    const BASE_PLAYER_SPEED = 0.25;
+    let PLAYER_SPEED = BASE_PLAYER_SPEED + 0.06; // стартовая скорость (1 уровень)
+    let WORLD_SPEED = 0.45;
+    let SPAWN_RATE = 45;
+    let OBSTACLE_RATIO = 0.45;
 
     // ---------- ГЛОБАЛЬНЫЕ ПЕРЕМЕННЫЕ ----------
     let scene, camera, renderer, labelRenderer;
     let player;
-    let playerLane = 2;             // центральная дорожка (0..4)
-    let objects = [];               // все движущиеся объекты (препятствия и монеты)
+    let playerLane = 2;
+    let objects = [];
     let frameCount = 0;
     let score = 0;
+    let level = 1;
+    const SCORE_PER_LEVEL = 40;
     let gameActive = true;
     
-    // Границы движения игрока
-    const minX = -LANE_WIDTH * 2;
-    const maxX = LANE_WIDTH * 2;
-    
-    // Для управления с клавиатуры
-    const keyState = {
-      ArrowLeft: false,
-      ArrowRight: false,
-      KeyA: false,
-      KeyD: false
+    // Доступные типы врагов в зависимости от уровня
+    const enemyTypesByLevel = {
+      1: ['basic'],
+      2: ['basic', 'cylinder'],
+      3: ['basic', 'cylinder', 'swinger']
+      // уровни 4+ тоже используют swinger
     };
+
+    // ---------- СЛОЖНОСТЬ И УРОВНИ ----------
+    function updateDifficulty() {
+      // Скорость игрока растёт с каждым уровнем
+      PLAYER_SPEED = BASE_PLAYER_SPEED + (level - 1) * 0.06;
+      WORLD_SPEED = 0.45 + (level - 1) * 0.07;
+      SPAWN_RATE = Math.max(18, 45 - (level - 1) * 4);
+      OBSTACLE_RATIO = Math.min(0.75, 0.45 + (level - 1) * 0.05);
+    }
+
+    function showLevelUp() {
+      const el = document.getElementById('levelup');
+      el.style.opacity = '1';
+      el.style.transform = 'translate(-50%, -50%) scale(1.2)';
+      setTimeout(() => {
+        el.style.opacity = '0';
+        el.style.transform = 'translate(-50%, -50%) scale(1)';
+      }, 1200);
+    }
+
+    function increaseLevel() {
+      level++;
+      document.getElementById('levelDisplay').textContent = `🌡️ Уровень ${level}`;
+      updateDifficulty();
+      showLevelUp();
+    }
 
     // ---------- ИНИЦИАЛИЗАЦИЯ СЦЕНЫ ----------
     function initScene() {
@@ -137,12 +185,10 @@
       scene.background = new THREE.Color(0x1a1a2e);
       scene.fog = new THREE.Fog(0x1a1a2e, 15, 50);
 
-      // Камера
       camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 100);
       camera.position.set(0, 8, 14);
       camera.lookAt(0, 0, -5);
 
-      // Основной рендерер (WebGL)
       renderer = new THREE.WebGLRenderer({ antialias: true });
       renderer.setSize(window.innerWidth, window.innerHeight);
       renderer.shadowMap.enabled = true;
@@ -150,16 +196,14 @@
       renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
       document.body.appendChild(renderer.domElement);
 
-      // Дополнительный рендерер для текстовых меток (CSS)
       labelRenderer = new CSS2DRenderer();
       labelRenderer.setSize(window.innerWidth, window.innerHeight);
       labelRenderer.domElement.style.position = 'absolute';
       labelRenderer.domElement.style.top = '0px';
       labelRenderer.domElement.style.left = '0px';
-      labelRenderer.domElement.style.pointerEvents = 'none'; // клики сквозь текст
+      labelRenderer.domElement.style.pointerEvents = 'none';
       document.body.appendChild(labelRenderer.domElement);
 
-      // Освещение
       const ambientLight = new THREE.AmbientLight(0x404066);
       scene.add(ambientLight);
       
@@ -177,22 +221,15 @@
       dirLight.shadow.camera.bottom = -10;
       scene.add(dirLight);
 
-      // Подсветка снизу
       const fillLight = new THREE.PointLight(0x3355aa, 0.6, 30);
       fillLight.position.set(0, 2, 5);
       scene.add(fillLight);
     }
 
-    // ---------- СОЗДАНИЕ ДОРОГИ ----------
     function createRoad() {
       const roadGroup = new THREE.Group();
       
-      // Основная платформа
-      const roadMat = new THREE.MeshStandardMaterial({ 
-        color: 0x2d2d44, 
-        roughness: 0.7,
-        metalness: 0.3
-      });
+      const roadMat = new THREE.MeshStandardMaterial({ color: 0x2d2d44, roughness: 0.7, metalness: 0.3 });
       const roadGeo = new THREE.BoxGeometry(LANE_WIDTH * 5 + 1, 0.4, 60);
       const road = new THREE.Mesh(roadGeo, roadMat);
       road.position.set(0, -0.4, -20);
@@ -200,7 +237,6 @@
       road.castShadow = true;
       roadGroup.add(road);
 
-      // Разметка дорожек (белые полосы)
       const lineMat = new THREE.MeshStandardMaterial({ color: 0xcccccc, roughness: 0.4 });
       for (let i = -2; i <= 2; i++) {
         const lineGeo = new THREE.BoxGeometry(0.15, 0.05, 60);
@@ -210,7 +246,6 @@
         roadGroup.add(line);
       }
       
-      // Боковые ограждения (неоновые)
       const railMat = new THREE.MeshStandardMaterial({ color: 0x3a3a5a, roughness: 0.5, emissive: new THREE.Color(0x111133) });
       for (let side = -1; side <= 1; side += 2) {
         const railGeo = new THREE.BoxGeometry(0.3, 0.8, 60);
@@ -220,7 +255,6 @@
         rail.castShadow = true;
         roadGroup.add(rail);
         
-        // Неоновые столбики
         const postMat = new THREE.MeshStandardMaterial({ color: 0x00aaff, roughness: 0.3, emissive: new THREE.Color(0x004466) });
         for (let z = -28; z <= -10; z += 4) {
           const postGeo = new THREE.CylinderGeometry(0.15, 0.2, 0.9, 8);
@@ -231,44 +265,28 @@
           roadGroup.add(post);
         }
       }
-
       scene.add(roadGroup);
     }
 
-    // ---------- СОЗДАНИЕ ИГРОКА ----------
     function createPlayer() {
       const group = new THREE.Group();
       
-      // Тело — куб с закруглёнными гранями (используем BoxGeometry с доп. деталями)
       const bodyGeo = new THREE.BoxGeometry(1.1, 0.9, 1.4);
-      const bodyMat = new THREE.MeshStandardMaterial({ 
-        color: 0x00cc88, 
-        roughness: 0.2, 
-        metalness: 0.7,
-        emissive: new THREE.Color(0x003322)
-      });
+      const bodyMat = new THREE.MeshStandardMaterial({ color: 0x00cc88, roughness: 0.2, metalness: 0.7, emissive: new THREE.Color(0x003322) });
       const body = new THREE.Mesh(bodyGeo, bodyMat);
       body.position.y = 0.45;
       body.castShadow = true;
       body.receiveShadow = true;
       group.add(body);
       
-      // Кабина (стекло)
       const glassGeo = new THREE.BoxGeometry(0.8, 0.45, 0.9);
-      const glassMat = new THREE.MeshStandardMaterial({ 
-        color: 0x88ddff, 
-        roughness: 0.1, 
-        metalness: 0.2,
-        transparent: true,
-        opacity: 0.7
-      });
+      const glassMat = new THREE.MeshStandardMaterial({ color: 0x88ddff, roughness: 0.1, metalness: 0.2, transparent: true, opacity: 0.7 });
       const glass = new THREE.Mesh(glassGeo, glassMat);
       glass.position.set(0, 0.9, 0.1);
       glass.castShadow = true;
       glass.receiveShadow = true;
       group.add(glass);
       
-      // Колёса
       const wheelGeo = new THREE.CylinderGeometry(0.35, 0.35, 0.3, 16);
       const wheelMat = new THREE.MeshStandardMaterial({ color: 0x222233, roughness: 0.4, metalness: 0.8 });
       const wheelPositions = [
@@ -284,7 +302,6 @@
         group.add(wheel);
       });
       
-      // Фары
       const lightGeo = new THREE.SphereGeometry(0.15, 8, 8);
       const lightMat = new THREE.MeshStandardMaterial({ color: 0xffffaa, roughness: 0.1, emissive: new THREE.Color(0xffaa00) });
       const leftLight = new THREE.Mesh(lightGeo, lightMat);
@@ -301,76 +318,155 @@
       return group;
     }
 
-    // ---------- ГЕНЕРАЦИЯ ОБЪЕКТОВ ----------
+    // ---------- ФАБРИКА ВРАГОВ ----------
+    function createBasicEnemy(xPos) {
+      const obj = new THREE.Group();
+      const bodyGeo = new THREE.BoxGeometry(1.5, 1.2, 1.5);
+      const bodyMat = new THREE.MeshStandardMaterial({ color: 0xff3344, roughness: 0.3, metalness: 0.4, emissive: new THREE.Color(0x440000) });
+      const body = new THREE.Mesh(bodyGeo, bodyMat);
+      body.castShadow = true;
+      body.receiveShadow = true;
+      obj.add(body);
+      
+      const spikeGeo = new THREE.ConeGeometry(0.25, 0.5, 8);
+      const spikeMat = new THREE.MeshStandardMaterial({ color: 0xff8888, roughness: 0.2 });
+      for (let i = -0.5; i <= 0.5; i += 1) {
+        const spike = new THREE.Mesh(spikeGeo, spikeMat);
+        spike.position.set(i, 0.8, 0);
+        spike.castShadow = true;
+        obj.add(spike);
+      }
+      obj.position.set(xPos, 0.6, -30);
+      obj.userData = { type: 'obstacle', enemyType: 'basic' };
+      return obj;
+    }
+
+    function createCylinderEnemy(xPos) {
+      const obj = new THREE.Group();
+      const geo = new THREE.CylinderGeometry(0.9, 0.9, 1.5, 8);
+      const mat = new THREE.MeshStandardMaterial({ color: 0xaa44ff, roughness: 0.3, metalness: 0.5, emissive: new THREE.Color(0x220044) });
+      const cylinder = new THREE.Mesh(geo, mat);
+      cylinder.position.y = 0.75;
+      cylinder.castShadow = true;
+      cylinder.receiveShadow = true;
+      obj.add(cylinder);
+      
+      // кольца вокруг для устрашения
+      const ringGeo = new THREE.TorusGeometry(0.95, 0.1, 8, 16);
+      const ringMat = new THREE.MeshStandardMaterial({ color: 0xff66ff, roughness: 0.2, emissive: new THREE.Color(0x330033) });
+      const ring = new THREE.Mesh(ringGeo, ringMat);
+      ring.rotation.x = Math.PI/2;
+      ring.position.y = 0.75;
+      obj.add(ring);
+      
+      obj.position.set(xPos, 0.6, -30);
+      obj.userData = { type: 'obstacle', enemyType: 'cylinder' };
+      return obj;
+    }
+
+    function createSwingerEnemy(xPos) {
+      const obj = new THREE.Group();
+      const bodyGeo = new THREE.BoxGeometry(1.3, 1.0, 1.3);
+      const bodyMat = new THREE.MeshStandardMaterial({ color: 0xffaa00, roughness: 0.2, metalness: 0.6, emissive: new THREE.Color(0x331100) });
+      const body = new THREE.Mesh(bodyGeo, bodyMat);
+      body.position.y = 0.5;
+      body.castShadow = true;
+      body.receiveShadow = true;
+      obj.add(body);
+      
+      // шипы по бокам
+      const spikeGeo = new THREE.ConeGeometry(0.2, 0.5, 8);
+      const spikeMat = new THREE.MeshStandardMaterial({ color: 0xffcc44, roughness: 0.2 });
+      for (let side = -1; side <= 1; side += 2) {
+        const spike = new THREE.Mesh(spikeGeo, spikeMat);
+        spike.position.set(side * 0.8, 0.9, 0);
+        spike.rotation.z = side * Math.PI/2;
+        spike.castShadow = true;
+        obj.add(spike);
+      }
+      
+      obj.position.set(xPos, 0.6, -30);
+      obj.userData = { 
+        type: 'obstacle', 
+        enemyType: 'swinger',
+        swingOffset: 0,
+        swingSpeed: 0.02 + Math.random() * 0.02,
+        swingAmp: 0.7 + Math.random() * 0.5,
+        baseX: xPos
+      };
+      return obj;
+    }
+
+    // ---------- ГЕНЕРАЦИЯ ОБЪЕКТОВ (монеты и враги) ----------
     function spawnObject() {
       if (!gameActive) return;
       
-      // Выбираем случайную дорожку
       const lane = Math.floor(Math.random() * LANE_COUNT);
       const xPos = (lane - 2) * LANE_WIDTH;
-      
-      // Решаем, препятствие или монета
       const isObstacle = Math.random() < OBSTACLE_RATIO;
       
       let obj;
       if (isObstacle) {
-        // Красное препятствие (куб)
-        const geo = new THREE.BoxGeometry(1.5, 1.2, 1.5);
-        const mat = new THREE.MeshStandardMaterial({ 
-          color: 0xff3344, 
-          roughness: 0.3, 
-          metalness: 0.4,
-          emissive: new THREE.Color(0x440000)
-        });
-        obj = new THREE.Mesh(geo, mat);
+        // Выбираем тип врага в зависимости от уровня
+        const availableTypes = enemyTypesByLevel[Math.min(level, 3)] || ['basic', 'cylinder', 'swinger'];
+        const type = availableTypes[Math.floor(Math.random() * availableTypes.length)];
         
-        // Шипы сверху
-        const spikeGeo = new THREE.ConeGeometry(0.25, 0.5, 8);
-        const spikeMat = new THREE.MeshStandardMaterial({ color: 0xff8888, roughness: 0.2 });
-        for (let i = -0.5; i <= 0.5; i+=1) {
-          const spike = new THREE.Mesh(spikeGeo, spikeMat);
-          spike.position.set(i, 0.8, 0);
-          spike.castShadow = true;
-          obj.add(spike);
+        switch (type) {
+          case 'basic':
+            obj = createBasicEnemy(xPos);
+            break;
+          case 'cylinder':
+            obj = createCylinderEnemy(xPos);
+            break;
+          case 'swinger':
+            obj = createSwingerEnemy(xPos);
+            break;
+          default:
+            obj = createBasicEnemy(xPos);
         }
       } else {
-        // Золотая монета (сфера + кольцо)
+        // Золотая монета (без изменений)
         const group = new THREE.Group();
         const sphereGeo = new THREE.SphereGeometry(0.55, 16, 16);
-        const sphereMat = new THREE.MeshStandardMaterial({ 
-          color: 0xffaa00, 
-          roughness: 0.2, 
-          metalness: 0.8,
-          emissive: new THREE.Color(0x331100)
-        });
+        const sphereMat = new THREE.MeshStandardMaterial({ color: 0xffaa00, roughness: 0.2, metalness: 0.8, emissive: new THREE.Color(0x331100) });
         const sphere = new THREE.Mesh(sphereGeo, sphereMat);
         group.add(sphere);
         
-        // Кольцо вокруг
         const ringGeo = new THREE.TorusGeometry(0.6, 0.1, 8, 16);
         const ringMat = new THREE.MeshStandardMaterial({ color: 0xffdd44, roughness: 0.3, metalness: 0.9 });
         const ring = new THREE.Mesh(ringGeo, ringMat);
         ring.rotation.x = Math.PI/2;
         group.add(ring);
         
+        group.position.set(xPos, 0.6, -30);
+        group.userData = { type: 'coin' };
         obj = group;
       }
       
-      obj.position.set(xPos, 0.6, -30);
       obj.castShadow = true;
       obj.receiveShadow = true;
-      
-      // Добавляем метку типа для логики столкновений
-      obj.userData = {
-        type: isObstacle ? 'obstacle' : 'coin',
-        lane: lane
-      };
-      
+      obj.userData.lane = lane;
       scene.add(obj);
       objects.push(obj);
     }
 
-    // ---------- ОБРАБОТКА СТОЛКНОВЕНИЙ ----------
+    // ---------- ОБНОВЛЕНИЕ ВРАГОВ (для движущихся) ----------
+    function updateEnemyBehavior(obj) {
+      if (!obj.userData || obj.userData.type !== 'obstacle') return;
+      
+      if (obj.userData.enemyType === 'cylinder') {
+        // Вращение цилиндра
+        obj.rotation.y += 0.05;
+        obj.rotation.x += 0.02;
+      }
+      else if (obj.userData.enemyType === 'swinger') {
+        // Маятник: двигается влево-вправо от своей дорожки
+        obj.userData.swingOffset += obj.userData.swingSpeed;
+        const offsetX = Math.sin(obj.userData.swingOffset) * obj.userData.swingAmp;
+        obj.position.x = obj.userData.baseX + offsetX;
+      }
+    }
+
     function checkCollisions() {
       if (!gameActive) return;
       
@@ -382,18 +478,18 @@
         
         if (playerBox.intersectsBox(objBox)) {
           if (obj.userData.type === 'obstacle') {
-            // Столкновение с препятствием — конец игры
             endGame();
             return;
           } else if (obj.userData.type === 'coin') {
-            // Сбор монеты
             score += 10;
             document.getElementById('score').textContent = score;
             scene.remove(obj);
             objects.splice(i, 1);
-            
-            // Эффект сбора (вспышка)
             createPickupEffect(obj.position);
+            
+            if (score >= level * SCORE_PER_LEVEL) {
+              increaseLevel();
+            }
           }
         }
       }
@@ -417,18 +513,16 @@
         scene.add(particle);
         particles.push(particle);
       }
-      // Анимация частиц через глобальный массив
       if (!window.activeParticles) window.activeParticles = [];
       window.activeParticles.push(...particles);
     }
 
-    // ---------- ЗАВЕРШЕНИЕ ИГРЫ ----------
     function endGame() {
       gameActive = false;
       document.getElementById('gameover').style.display = 'block';
       document.getElementById('finalScore').textContent = score;
+      document.getElementById('finalLevel').textContent = level;
       
-      // Визуальный эффект на игроке
       player.children.forEach(child => {
         if (child.material && child.material.color) {
           child.material.emissive = new THREE.Color(0x440000);
@@ -436,51 +530,38 @@
       });
     }
 
-    // ---------- ПЕРЕЗАПУСК ----------
     window.restartGame = function() {
-      // Удаляем старые объекты
       objects.forEach(obj => scene.remove(obj));
       objects = [];
       
-      // Удаляем частицы
       if (window.activeParticles) {
         window.activeParticles.forEach(p => scene.remove(p));
         window.activeParticles = [];
       }
       
-      // Сброс игрока
       player.position.set(0, 0, 5);
       playerLane = 2;
       player.children.forEach(child => {
         if (child.material && child.material.emissive) {
-          child.material.emissive = child.material.color ? new THREE.Color(0x000000) : new THREE.Color(0x000000);
-        }
-      });
-      // Восстанавливаем цвета
-      player.children.forEach(child => {
-        if (child.material && child.material.emissive) {
-          if (child.material.color && child.material.color.getHex() === 0x00cc88) {
-            child.material.emissive = new THREE.Color(0x003322);
-          }
+          child.material.emissive = new THREE.Color(0x000000);
         }
       });
       
-      // Сброс счёта и интерфейса
       score = 0;
+      level = 1;
       document.getElementById('score').textContent = '0';
+      document.getElementById('levelDisplay').textContent = '🌡️ Уровень 1';
       document.getElementById('gameover').style.display = 'none';
       frameCount = 0;
       gameActive = true;
+      
+      updateDifficulty();
     };
 
-    // ---------- ОБНОВЛЕНИЕ ИГРОВОГО ЦИКЛА ----------
     function update() {
       if (!gameActive) return;
       
-      // Движение игрока по дорожкам
       let targetX = (playerLane - 2) * LANE_WIDTH;
-      
-      // Плавное перемещение к целевой позиции
       const currentX = player.position.x;
       const diffX = targetX - currentX;
       if (Math.abs(diffX) > 0.01) {
@@ -489,34 +570,33 @@
         player.position.x = targetX;
       }
       
-      // Лёгкое покачивание
       player.rotation.z = Math.sin(Date.now() * 0.02) * 0.03;
       
-      // Движение объектов к игроку
       for (let i = objects.length - 1; i >= 0; i--) {
         const obj = objects[i];
         obj.position.z += WORLD_SPEED;
         
-        // Вращение монет
+        // Поведение врагов
+        updateEnemyBehavior(obj);
+        
+        // Монеты всё ещё вращаются
         if (obj.userData.type === 'coin') {
           obj.rotation.y += 0.05;
           obj.rotation.x += 0.02;
         }
         
-        // Удаление объектов, ушедших за камеру
         if (obj.position.z > 8) {
           scene.remove(obj);
           objects.splice(i, 1);
         }
       }
       
-      // Спаун новых объектов
       frameCount++;
       if (frameCount % SPAWN_RATE === 0) {
         spawnObject();
       }
       
-      // Обновление частиц
+      // Частицы
       if (window.activeParticles) {
         for (let i = window.activeParticles.length - 1; i >= 0; i--) {
           const p = window.activeParticles[i];
@@ -533,17 +613,17 @@
         }
       }
       
-      // Проверка столкновений
       checkCollisions();
       
-      // Начисление очков за выживание
-      if (frameCount % 10 === 0) {
+      if (frameCount % 10 === 0 && gameActive) {
         score += 1;
         document.getElementById('score').textContent = score;
+        if (score >= level * SCORE_PER_LEVEL) {
+          increaseLevel();
+        }
       }
     }
 
-    // ---------- ОБРАБОТЧИКИ КЛАВИАТУРЫ ----------
     function onKeyDown(e) {
       if (!gameActive) return;
       
@@ -556,11 +636,6 @@
       }
     }
     
-    function onKeyUp(e) {
-      // Не требуется для дискретного управления
-    }
-    
-    // Поддержка свайпов на мобильных устройствах
     let touchStartX = 0;
     function onTouchStart(e) {
       if (!gameActive) return;
@@ -579,20 +654,15 @@
       }
     }
 
-    // ---------- АНИМАЦИЯ ----------
     function animate() {
       requestAnimationFrame(animate);
-      
       update();
-      
-      // Рендеринг
       renderer.render(scene, camera);
       labelRenderer.render(scene, camera);
     }
 
-    // ---------- ЗАПУСК ----------
     window.addEventListener('keydown', onKeyDown);
-    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('keyup', () => {});
     window.addEventListener('touchstart', onTouchStart, {passive: true});
     window.addEventListener('touchend', onTouchEnd);
     window.addEventListener('resize', () => {
@@ -602,29 +672,20 @@
       labelRenderer.setSize(window.innerWidth, window.innerHeight);
     });
 
-    // Инициализация
+    // Старт
     initScene();
     createRoad();
     player = createPlayer();
     
-    // Предварительный спаун нескольких объектов для начала игры
     for (let i = 0; i < 4; i++) {
       const lane = Math.floor(Math.random() * LANE_COUNT);
       const xPos = (lane - 2) * LANE_WIDTH;
-      const isObstacle = Math.random() < OBSTACLE_RATIO;
-      let obj;
-      if (isObstacle) {
-        const geo = new THREE.BoxGeometry(1.5, 1.2, 1.5);
-        const mat = new THREE.MeshStandardMaterial({ color: 0xff3344, roughness: 0.3, metalness: 0.4, emissive: new THREE.Color(0x440000) });
-        obj = new THREE.Mesh(geo, mat);
-        const spikeGeo = new THREE.ConeGeometry(0.25, 0.5, 8);
-        const spikeMat = new THREE.MeshStandardMaterial({ color: 0xff8888, roughness: 0.2 });
-        for (let j = -0.5; j <= 0.5; j+=1) {
-          const spike = new THREE.Mesh(spikeGeo, spikeMat);
-          spike.position.set(j, 0.8, 0);
-          spike.castShadow = true;
-          obj.add(spike);
-        }
+      // Для начального наполнения используем только базовых врагов и монеты
+      if (Math.random() < 0.45) {
+        const obj = createBasicEnemy(xPos);
+        obj.position.z = -10 - i * 6;
+        scene.add(obj);
+        objects.push(obj);
       } else {
         const group = new THREE.Group();
         const sphereGeo = new THREE.SphereGeometry(0.55, 16, 16);
@@ -635,19 +696,15 @@
         const ring = new THREE.Mesh(ringGeo, ringMat);
         ring.rotation.x = Math.PI/2;
         group.add(ring);
-        obj = group;
+        group.position.set(xPos, 0.6, -10 - i * 6);
+        group.userData = { type: 'coin' };
+        scene.add(group);
+        objects.push(group);
       }
-      obj.position.set(xPos, 0.6, -10 - i * 6);
-      obj.castShadow = true;
-      obj.receiveShadow = true;
-      obj.userData = { type: isObstacle ? 'obstacle' : 'coin', lane: lane };
-      scene.add(obj);
-      objects.push(obj);
     }
     
+    updateDifficulty();
     animate();
-    
-    console.log('🚀 3D Беглец запущен! Управление: стрелки или A/D. Собирай золотые сферы, уклоняйся от красных препятствий.');
   </script>
 </body>
 </html>
